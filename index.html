@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark only">
+<meta name="darkreader-lock">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>نقاشی روی دوربین</title>
+<style>
+  :root{color-scheme:dark only;--ui:rgba(15,15,20,.62);--ink:#fff;--acc:#ffd43b}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.5 system-ui,Tahoma,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+  video,canvas#c{position:fixed;inset:0;width:100%;height:100%}
+  video{object-fit:cover}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#111;z-index:10}
+  #start h1{margin:0;font-size:26px}
+  #start p{margin:0;max-width:380px;opacity:.8}
+  button{font:inherit;color:var(--ink);background:var(--ui);border:1px solid rgba(255,255,255,.18);border-radius:14px;min-width:44px;min-height:44px;padding:0 12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  button:active{transform:scale(.95)}
+  #go{background:var(--acc);color:#111;font-weight:700;font-size:18px;padding:0 28px;min-height:54px;border:0}
+  #err{color:#ff8787;max-width:380px}
+  .bar{position:fixed;left:0;right:0;display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;padding:10px;z-index:5}
+  #top{top:0;padding-top:max(10px,env(safe-area-inset-top))}
+  #bot{bottom:0;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .sw{forced-color-adjust:none;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;border-radius:50%;border:3px solid rgba(255,255,255,.5)}
+  .sw.on{border-color:#fff;box-shadow:0 0 0 3px rgba(0,0,0,.4)}
+  .pill{display:flex;align-items:center;gap:6px;background:var(--ui);border-radius:14px;padding:4px 10px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  input[type=range]{width:90px}
+  #hint{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--ui);padding:10px 16px;border-radius:12px;pointer-events:none;transition:opacity .6s;z-index:4;text-align:center}
+  #cross{position:fixed;left:50%;top:50%;width:14px;height:14px;margin:-7px;border:2px solid rgba(255,255,255,.5);border-radius:50%;pointer-events:none;z-index:3}
+  #settings{position:fixed;inset:auto 10px 90px 10px;background:rgba(15,15,20,.9);border-radius:16px;padding:14px;z-index:6;display:none}
+  #settings.open{display:block}
+  #settings label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:6px 0}
+  #settings input[type=range]{width:55%}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="cross"></div>
+
+<div id="start">
+  <h1>نقاشی روی دنیای واقعی</h1>
+  <p>با انگشت روی تصویر دوربین بکش. وقتی گوشی رو بچرخونی، نقاشی سر جای خودش (مثلاً روی همون درخت) می‌مونه.</p>
+  <button id="go">شروع</button>
+  <p style="font-size:13px">بهتره سر جات بایستی و فقط گوشی رو بچرخونی؛ اگه راه بری نقاشی جابه‌جا به نظر می‌رسه.</p>
+  <div id="err"></div>
+  <div id="framebox" style="display:none;max-width:380px">
+    <p style="color:var(--acc)">این صفحه داخل یه قاب باز شده و مرورگر توی قاب به سنسور چرخش اجازه نمی‌ده. اول این دکمه رو بزن:</p>
+    <button id="breakout" style="margin:10px 0;min-height:50px;padding:0 20px">باز کردن در صفحه‌ی کامل</button>
+    <p style="font-size:13px">اگه باز نشد، این آدرس رو کپی کن و توی Chrome باز کن:</p>
+    <p id="rawurl" style="direction:ltr;font-size:12px;word-break:break-all;background:#222;padding:8px;border-radius:8px;user-select:text;-webkit-user-select:text"></p>
+    <button id="copyurl">کپی آدرس</button>
+  </div>
+</div>
+
+<div class="bar" id="top">
+  <button id="undo">↶ برگشت</button>
+  <button id="clear">پاک کردن</button>
+  <button id="recenter">صفر کردن جهت</button>
+  <button id="mode">ردیابی: …</button>
+  <button id="cfg">⚙</button>
+</div>
+
+<div class="bar" id="bot">
+  <div class="pill" id="colors"></div>
+  <div class="pill">ضخامت <input id="size" type="range" min="2" max="30" value="8"></div>
+  <button id="snap">📷 ذخیره عکس</button>
+</div>
+
+<div id="settings">
+  <label>زاویه دید دوربین <span id="fovv"></span><input id="fov" type="range" min="40" max="100" value="68"></label>
+  <label>نرمی حرکت <input id="smooth" type="range" min="0" max="90" value="55"></label>
+  <p style="margin:6px 0 0;font-size:13px;opacity:.75">اگه موقع چرخوندن، نقاشی کمی تندتر یا کندتر از تصویر حرکت می‌کنه، «زاویه دید» رو کم و زیاد کن تا دقیق روی جسم بمونه.</p>
+  <p id="diag" style="margin:8px 0 0;font-size:12px;opacity:.75;direction:rtl"></p>
+</div>
+
+<div id="hint">با انگشت بکش ✍️</div>
+
+<script>
+{
+const v=document.getElementById('v'), c=document.getElementById('c'), g=c.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=0,H=0,DPR=1;
+const COLORS=['#ffd43b','#ff6b6b','#51cf66','#4dabf7','#ffffff','#cc5de8','#111111'];
+let color=COLORS[0], size=8;
+let strokes=[], cur=null;
+let fovDeg=68, smooth=.55;
+let ori={a:0,b:0,g:0}, haveOri=false;
+let Q=null;           // smoothed quaternion device->world
+let yawOffset=0;      // for "recenter"
+const screenAngle=()=> (screen.orientation&&screen.orientation.angle)||window.orientation||0;
+
+// ---- colors UI
+$('colors').innerHTML=COLORS.map((k,i)=>`<button class="sw${i?'':' on'}" data-c="${k}" style="background:${k}" aria-label="رنگ"></button>`).join('');
+$('colors').addEventListener('click',e=>{const b=e.target.closest('.sw');if(!b)return;color=b.dataset.c;document.querySelectorAll('.sw').forEach(x=>x.classList.toggle('on',x===b));});
+$('size').oninput=e=>size=+e.target.value;
+$('fov').oninput=e=>{fovDeg=+e.target.value;$('fovv').textContent=fovDeg+'°';};$('fovv').textContent=fovDeg+'°';
+$('smooth').oninput=e=>smooth=e.target.value/100;
+$('cfg').onclick=()=>{$('settings').classList.toggle('open');diag();};
+function diag(){const y=b=>b?'✓':'✗';
+  $('diag').textContent='وضعیت حسگرها — '+(window.AndroidApp?'اپ اندروید: '+y(seen.nat)+'  ':'')+'جهت‌یاب: '+y(seen.ori)+'  ژیروسکوپ: '+y(seen.gyro)+'  شتاب‌سنج: '+y(seen.acc)+
+  '  سنسور جدید Chrome: '+('RelativeOrientationSensor' in window?y(seen.api):'نیست')+(sensorErr?'  خطا: '+sensorErr:'')+(inFrame?'  (داخل قاب)':'');}
+$('undo').onclick=()=>strokes.pop();
+$('clear').onclick=()=>strokes=[];
+try{const s=JSON.parse(localStorage.getItem('ardraw')||'{}');if(s.fov){fovDeg=s.fov;$('fov').value=s.fov;$('fovv').textContent=s.fov+'°';}}catch(e){}
+$('fov').onchange=()=>{try{localStorage.setItem('ardraw',JSON.stringify({fov:fovDeg}))}catch(e){}};
+
+// ---- math: quaternions
+const qMul=(a,b)=>[a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+const qAx=(x,y,z,ang)=>{const s=Math.sin(ang/2);return[Math.cos(ang/2),x*s,y*s,z*s];};
+const qRot=(q,v)=>{const p=qMul(qMul(q,[0,v[0],v[1],v[2]]),[q[0],-q[1],-q[2],-q[3]]);return[p[1],p[2],p[3]];};
+const qConj=q=>[q[0],-q[1],-q[2],-q[3]];
+function slerp(a,b,t){let d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3];if(d<0){b=b.map(x=>-x);d=-d;}
+  if(d>.9995){const r=a.map((x,i)=>x+(b[i]-x)*t);const n=Math.hypot(...r);return r.map(x=>x/n);}
+  const th=Math.acos(d),s=Math.sin(th);return a.map((x,i)=>(Math.sin((1-t)*th)*x+Math.sin(t*th)*b[i])/s);}
+const R=Math.PI/180;
+// W3C: device->earth = Rz(alpha)·Rx(beta)·Ry(gamma); then screen rotation around z
+// rawQ: device->world rotation from whichever sensor source works best
+let rawQ=[1,0,0,0], srcPrio=0, lastGyroT=0; const seen={nat:false,api:false,ori:false,gyro:false,acc:false};
+function feed(q,prio){if(prio<srcPrio)return;srcPrio=prio;rawQ=q;haveOri=true;}
+function eulerQ(a,b,g2){return qMul(qMul(qAx(0,0,1,a*R),qAx(1,0,0,b*R)),qAx(0,1,0,g2*R));}
+function startSensors(){
+  // 1) Generic Sensor API (Chrome Android) – gives a quaternion directly
+  try{
+    if('RelativeOrientationSensor' in window){
+      const s=new RelativeOrientationSensor({frequency:60,referenceFrame:'device'});
+      s.addEventListener('reading',()=>{const q=s.quaternion;if(!q)return;seen.api=true;feed([q[3],q[0],q[1],q[2]],3);});
+      s.addEventListener('error',e=>{sensorErr=e.error&&e.error.name||'error';});
+      s.start();
+    }
+  }catch(e){sensorErr=e.name||'error';}
+  // 2) classic deviceorientation (iOS + most Android)
+  const onOri=e=>{if(e.alpha==null&&e.beta==null)return;seen.ori=true;feed(eulerQ(e.alpha||0,e.beta||0,e.gamma||0),2);};
+  addEventListener('deviceorientation',onOri,true);
+  addEventListener('deviceorientationabsolute',onOri,true);
+  // 3) raw gyroscope integration – works even without a compass
+  addEventListener('devicemotion',e=>{
+    if(e.accelerationIncludingGravity&&e.accelerationIncludingGravity.x!=null)seen.acc=true;
+    const r=e.rotationRate;if(!r||r.alpha==null)return;
+    const t=performance.now(),dt=lastGyroT?Math.min((t-lastGyroT)/1000,.1):0;lastGyroT=t;if(!dt)return;
+    seen.gyro=true;if(srcPrio>1)return;
+    const w=[r.beta*R,r.gamma*R,r.alpha*R],ang=Math.hypot(...w)*dt;
+    let q=rawQ;if(ang>1e-6){const n=Math.hypot(...w);q=qMul(rawQ,qAx(w[0]/n,w[1]/n,w[2]/n,ang));}
+    feed(q,1);
+  },true);
+}
+let sensorErr='';
+// 0) native Android app pushes the phone's rotation quaternion directly (highest priority)
+window.nativeQ=(w,x,y,z)=>{seen.nat=true;feed([w,x,y,z],4);};
+function targetQ(){
+  let q=qMul(qAx(0,0,1,-yawOffset),rawQ);
+  return qMul(q,qAx(0,0,1,-screenAngle()*R));
+}
+// focal length in CSS px, based on video crop (object-fit: cover)
+function focal(){
+  const vw=v.videoWidth||W, vh=v.videoHeight||H;
+  const sc=Math.max(W/vw,H/vh);
+  const long=Math.max(vw,vh);
+  return (long/2)/Math.tan(fovDeg*R/2)*sc;
+}
+// ---- tracking mode: 'sensor' (gyroscope) or 'vision' (image-based, no sensor needed)
+let mode=null;
+function setMode(m,msg){mode=m;$('mode').textContent=m==='sensor'?'ردیابی: سنسور':'ردیابی: تصویر';if(msg)showHint(msg,5000);}
+function showHint(t,ms){const h=$('hint');h.textContent=t;h.style.opacity=1;clearTimeout(showHint.t);if(ms)showHint.t=setTimeout(()=>h.style.opacity=0,ms);}
+
+// vision tracking: estimate how the scene shifts on screen by matching small grayscale frames
+const tc=document.createElement('canvas'), tk=tc.getContext('2d',{willReadFrequently:true});
+const SW=96; let SH=0, ref=null, ref2=null, refT=[0,0], last=[0,0], T=[0,0];
+function grab(){
+  const vw=v.videoWidth,vh=v.videoHeight;if(!vw)return null;
+  SH=Math.round(SW*H/W);if(tc.width!==SW||tc.height!==SH){tc.width=SW;tc.height=SH;}
+  const sc=Math.max(W/vw,H/vh),cw=W/sc,ch=H/sc;
+  tk.drawImage(v,(vw-cw)/2,(vh-ch)/2,cw,ch,0,0,SW,SH);
+  const d=tk.getImageData(0,0,SW,SH).data,g1=new Float32Array(SW*SH);
+  for(let i=0,j=0;i<g1.length;i++,j+=4)g1[i]=d[j]*.3+d[j+1]*.59+d[j+2]*.11;
+  return g1;
+}
+function half(A,w,h){const w2=w>>1,h2=h>>1,B=new Float32Array(w2*h2);
+  for(let y=0;y<h2;y++)for(let x=0;x<w2;x++){const i=2*y*w+2*x;B[y*w2+x]=(A[i]+A[i+1]+A[i+w]+A[i+w+1])/4;}return B;}
+function match(A,B,w,h,cx,cy,r,st){
+  let best=[cx,cy,1e9];const m=Math.max(Math.abs(cx),Math.abs(cy))+r+1;
+  if(m*2+8>Math.min(w,h))return best;
+  for(let dy=cy-r;dy<=cy+r;dy++)for(let dx=cx-r;dx<=cx+r;dx++){
+    let s=0,n=0;
+    for(let y=m;y<h-m;y+=st)for(let x=m;x<w-m;x+=st){const a=A[y*w+x]-B[(y+dy)*w+x+dx];s+=a<0?-a:a;n++;}
+    s/=n;if(s<best[2])best=[dx,dy,s];
+  }
+  return best;
+}
+function track(){
+  const cur=grab();if(!cur)return;
+  const cur2=half(cur,SW,SH);
+  if(!ref){ref=cur;ref2=cur2;refT=T.slice();last=[0,0];return;}
+  const c1=match(ref2,cur2,SW>>1,SH>>1,Math.round(last[0]/2),Math.round(last[1]/2),7,2);
+  const c2=match(ref,cur,SW,SH,c1[0]*2,c1[1]*2,2,2);
+  if(c2[2]>40){ref=cur;ref2=cur2;refT=T.slice();last=[0,0];return;} // lost: restart from here
+  last=[c2[0],c2[1]];
+  const k=W/SW;T=[refT[0]+last[0]*k,refT[1]+last[1]*k];
+  if(Math.abs(last[0])>SW*.18||Math.abs(last[1])>SW*.18){ref=cur;ref2=cur2;refT=T.slice();last=[0,0];}
+}
+
+// screen point -> stored point (world direction or panorama coords)
+function toWorld(x,y){
+  if(mode==='vision')return[x-T[0],y-T[1]];
+  const f=focal();const d=[x-W/2,-(y-H/2),-f];const n=Math.hypot(...d);
+  return qRot(Q,d.map(k=>k/n));
+}
+
+// ---- input
+c.addEventListener('pointerdown',e=>{if(!mode||(mode==='sensor'&&!Q))return;c.setPointerCapture(e.pointerId);
+  cur={mode,color,size,pts:[toWorld(e.clientX,e.clientY)]};strokes.push(cur);$('hint').style.opacity=0;$('settings').classList.remove('open');});
+c.addEventListener('pointermove',e=>{if(!cur)return;
+  const ev=e.getCoalescedEvents?e.getCoalescedEvents():[e];for(const p of ev)cur.pts.push(toWorld(p.clientX,p.clientY));});
+const end=()=>{if(cur&&cur.pts.length===1)cur.pts.push(cur.pts[0]);cur=null;};
+c.addEventListener('pointerup',end);c.addEventListener('pointercancel',end);
+$('recenter').onclick=()=>{if(mode==='sensor'){Q=targetQ();}else{T=[0,0];ref=null;}};
+$('mode').onclick=()=>{if(mode==='vision'&&haveOri)setMode('sensor');else if(mode==='sensor'){setMode('vision');ref=null;}
+  else if(mode==='vision')showHint('سنسور چرخش در دسترس نیست؛ ردیابی با تصویر انجام می‌شه.',3500);};
+
+// ---- render
+function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*DPR;c.height=H*DPR;}
+addEventListener('resize',resize);resize();
+function frame(){
+  requestAnimationFrame(frame);
+  if(!mode)return;
+  g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
+  g.lineCap='round';g.lineJoin='round';
+  if(mode==='vision'){
+    if(!cur)track();      // freeze the anchor while the finger is drawing
+    for(const s of strokes){if(s.mode!=='vision')continue;
+      g.strokeStyle=s.color;g.lineWidth=s.size;g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=3;
+      g.beginPath();s.pts.forEach((p,i)=>i?g.lineTo(p[0]+T[0],p[1]+T[1]):g.moveTo(p[0]+T[0],p[1]+T[1]));g.stroke();}
+    return;
+  }
+  if(!haveOri)return;
+  const t=targetQ();
+  Q=Q?slerp(Q,t,cur?1:1-smooth):t;   // no lag while drawing
+  const f=focal(), qi=qConj(Q);
+  for(const s of strokes){if(s.mode!=='sensor')continue;
+    g.strokeStyle=s.color;g.lineWidth=s.size;g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=3;
+    g.beginPath();let pen=false;
+    for(const p of s.pts){
+      const d=qRot(qi,p);
+      if(d[2]>-0.05){pen=false;continue;}           // behind camera
+      const x=W/2+f*d[0]/-d[2], y=H/2-f*d[1]/-d[2];
+      pen?g.lineTo(x,y):g.moveTo(x,y);pen=true;
+    }
+    g.stroke();
+  }
+}
+requestAnimationFrame(frame);
+
+// ---- snapshot
+$('snap').onclick=()=>{
+  const o=document.createElement('canvas');o.width=c.width;o.height=c.height;const k=o.getContext('2d');
+  const vw=v.videoWidth,vh=v.videoHeight,sc=Math.max(o.width/vw,o.height/vh);
+  k.drawImage(v,(o.width-vw*sc)/2,(o.height-vh*sc)/2,vw*sc,vh*sc);k.drawImage(c,0,0);
+  if(window.AndroidApp&&AndroidApp.saveImage){AndroidApp.saveImage(o.toDataURL('image/jpeg',.92));return;}
+  o.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='ar-drawing.png';a.click();},'image/png');
+};
+
+// ---- start
+const inFrame=(()=>{try{return window.top!==window}catch(e){return true}})();
+if(inFrame){$('framebox').style.display='block';$('rawurl').textContent=location.href;}
+$('breakout').onclick=()=>{
+  try{window.top.location.href=location.href;return;}catch(e){}
+  const w=window.open(location.href,'_blank');
+  if(!w)$('err').textContent='مرورگر اجازه نداد؛ آدرس پایین رو کپی کن و توی Chrome باز کن.';
+};
+$('copyurl').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);$('copyurl').textContent='کپی شد ✓';}
+  catch(e){const r=document.createRange();r.selectNodeContents($('rawurl'));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);$('copyurl').textContent='آدرس انتخاب شد؛ کپی کن';}};
+$('go').onclick=async()=>{
+  $('err').textContent='';
+  // 1) sensor permission (iOS) must be asked first, directly from the tap. A refusal is NOT fatal.
+  let sensorOK=true;
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+      sensorOK=(await DeviceOrientationEvent.requestPermission())==='granted';
+    }
+  }catch(e){sensorOK=false;}
+  if(sensorOK)startSensors();
+  // 2) camera
+  try{
+    if(!window.isSecureContext)throw new Error('صفحه باید با آدرس https باز بشه، نه مستقیم از فایل.');
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('این مرورگر به دوربین دسترسی نمی‌ده. صفحه رو در Safari یا Chrome باز کن.');
+    let st;
+    try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});}
+    catch(e){if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;st=await navigator.mediaDevices.getUserMedia({video:true,audio:false});}
+    v.srcObject=st;await v.play();
+  }catch(e){
+    let m=e.message||String(e);
+    if(e.name==='NotAllowedError'||e.name==='SecurityError')m=inFrame
+      ?'اینجا (داخل پیش‌نمایش یه برنامه) اجازه‌ی دوربین داده نمی‌شه. لینک https صفحه رو مستقیم در Safari یا Chrome باز کن.'
+      :'اجازه‌ی دوربین داده نشده. از تنظیمات مرورگر (آیکن قفل کنار آدرس) دوربین رو «اجازه» کن و صفحه رو دوباره باز کن.';
+    else if(e.name==='NotFoundError')m='دوربینی پیدا نشد.';
+    else if(e.name==='NotReadableError')m='دوربین دست یه برنامه‌ی دیگه‌ست؛ اون رو ببند و دوباره امتحان کن.';
+    $('err').textContent=m;return;
+  }
+  try{screen.orientation&&screen.orientation.lock&&screen.orientation.lock('portrait').catch(()=>{});}catch(e){}
+  $('start').style.display='none';
+  showHint('با انگشت بکش ✍️',2500);
+  // 3) pick tracking: gyroscope if it reports, otherwise image tracking
+  // 3) pick tracking: gyroscope if it reports, otherwise image tracking (and switch later if sensors wake up)
+  setTimeout(()=>{
+    if(haveOri){setMode('sensor');return;}
+    setMode('vision',inFrame
+      ?'این صفحه داخل یه قاب باز شده و سنسورها بسته‌ان؛ فعلاً ردیابی با تصویر فعاله.'
+      :'سنسور جواب نداد. در Chrome: ⋮ › تنظیمات › تنظیمات سایت › حسگرهای حرکت (Motion sensors) رو روشن کن و صفحه رو رفرش کن. فعلاً ردیابی با تصویر فعاله.');
+    const wake=setInterval(()=>{if(haveOri&&!strokes.some(s=>s.mode==='vision')){clearInterval(wake);setMode('sensor','سنسور چرخش فعال شد ✓');}},500);
+  },1500);
+};
+}
+</script>
+</body>
